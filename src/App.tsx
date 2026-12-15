@@ -22,6 +22,7 @@ import {
   useProductManager,
   useToasts,
 } from "./hooks";
+import { TemplateViewSwitch, type TemplateDisplayMode } from "./template-views";
 import type { RouteView } from "./types";
 import { countCharacters, countWords } from "./utils";
 
@@ -83,10 +84,18 @@ const routeMeta: RouteMeta[] = [
   },
 ];
 
+const templateRouteIds = new Set<RouteView>([
+  "template-tools",
+  "dm-template-tools",
+  "prompt-template-tools",
+  "gen-ai-prompt-template-tools",
+]);
+
 export function App() {
   const location = useLocation();
   const [sourceText, setSourceText] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [templateViewModes, setTemplateViewModes] = useState<Record<string, TemplateDisplayMode>>({});
   const { pushToast, toasts } = useToasts();
   const authState = useFirebaseAuth();
   const userId = authState.user?.uid ?? null;
@@ -184,12 +193,26 @@ export function App() {
     setSidebarCollapsed((current) => !current);
   }
 
+  function setTemplateViewMode(routeId: RouteView, mode: TemplateDisplayMode) {
+    setTemplateViewModes((current) => ({ ...current, [routeId]: mode }));
+  }
+
   return (
     <div className={`page-shell${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
       <Sidebar collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
 
       <main className="workspace">
-        <Topbar label={activeRoute.label} title={activeRoute.title} meta={topbarMeta}>
+        <Topbar
+          label={activeRoute.label}
+          title={activeRoute.title}
+          meta={topbarMeta}
+          controls={templateRouteIds.has(activeRoute.id) ? (
+            <TemplateViewSwitch
+              mode={templateViewModes[activeRoute.id] ?? "browse"}
+              onChange={(mode) => setTemplateViewMode(activeRoute.id, mode)}
+            />
+          ) : undefined}
+        >
           <AuthPanel
             authError={authState.authError}
             email={authState.user?.email}
@@ -233,9 +256,11 @@ export function App() {
                 listHeading="Templates"
                 manager={emailManager}
                 onToast={pushToast}
+                onViewModeChange={(mode) => setTemplateViewMode("template-tools", mode)}
                 searchPlaceholder="Search templates..."
                 sectionLabel="Email Templates"
                 shareBodyToGmail
+                viewMode={templateViewModes["template-tools"] ?? "browse"}
               />
             }
           />
@@ -251,9 +276,11 @@ export function App() {
                 listHeading="Templates"
                 manager={dmManager}
                 onToast={pushToast}
+                onViewModeChange={(mode) => setTemplateViewMode("dm-template-tools", mode)}
                 searchPlaceholder="Search templates..."
                 sectionLabel="DM Templates"
                 shareBodyToWhatsapp
+                viewMode={templateViewModes["dm-template-tools"] ?? "browse"}
               />
             }
           />
@@ -265,7 +292,9 @@ export function App() {
                 importFileName="prompt-templates.json"
                 manager={promptManager}
                 onToast={pushToast}
+                onViewModeChange={(mode) => setTemplateViewMode("prompt-template-tools", mode)}
                 sectionLabel="Prompt Templates"
+                viewMode={templateViewModes["prompt-template-tools"] ?? "browse"}
               />
             }
           />
@@ -283,7 +312,9 @@ export function App() {
                 importFileName="gen-ai-prompt-templates.json"
                 manager={genAiPromptManager}
                 onToast={pushToast}
+                onViewModeChange={(mode) => setTemplateViewMode("gen-ai-prompt-template-tools", mode)}
                 sectionLabel="Gen AI Prompt Templates"
+                viewMode={templateViewModes["gen-ai-prompt-template-tools"] ?? "browse"}
               />
             }
           />

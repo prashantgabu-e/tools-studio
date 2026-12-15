@@ -6,6 +6,7 @@ export type BasicTemplate = {
   name: string;
   subject: string;
   body: string;
+  updatedAt?: string;
 };
 
 export type PromptTemplate = {
@@ -16,6 +17,7 @@ export type PromptTemplate = {
   prompt: string;
   sampleInputTemplate: string;
   sampleOutput: string;
+  updatedAt?: string;
 };
 
 export type Product = {

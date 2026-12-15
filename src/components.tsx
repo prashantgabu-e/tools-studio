@@ -6,7 +6,6 @@ import {
   type ChangeEvent,
   type DragEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { NavLink } from "react-router-dom";
 import type { IconType } from "react-icons";
@@ -100,6 +99,13 @@ import type {
   ToastItem,
   ToastTone,
 } from "./types";
+import {
+  TemplateCatalog,
+  TemplateWorkspaceTabs,
+  type TemplateCatalogItem,
+  type TemplateDisplayMode,
+  type TemplateWorkspaceMode,
+} from "./template-views";
 import {
   compressPromptLibraryImage,
   downloadDataUrl,
@@ -197,6 +203,10 @@ const promptBuilderCategoryIcons: Record<string, IconType> = {
 
 function getTemplateIcon(iconName: string) {
   return templateIconOptions.find((item) => item.id === iconName)?.icon ?? templateIconOptions[0].icon;
+}
+
+function templateExcerpt(text: string) {
+  return text.replace(/\s+/g, " ").trim().slice(0, 220);
 }
 
 type BasicManagerShape = {
@@ -367,16 +377,18 @@ export function BottomNavigation() {
 
 export function Topbar(props: {
   children?: ReactNode;
+  controls?: ReactNode;
   label: string;
   meta: string;
   title: string;
 }) {
   return (
-    <header className="topbar">
+    <header className={`topbar${props.controls ? " has-controls" : ""}`}>
       <div>
         <p className="section-kicker">{props.label}</p>
         <h2>{props.title}</h2>
       </div>
+      {props.controls ? <div className="topbar-controls">{props.controls}</div> : null}
       <div className="topbar-actions">
         <p className="meta-stat">{props.meta}</p>
         {props.children}
@@ -754,75 +766,46 @@ export function BasicTemplateView(props: {
   listHeading: string;
   manager: BasicManagerShape;
   onToast: (message: string, tone?: ToastTone) => void;
+  onViewModeChange: (mode: TemplateDisplayMode) => void;
   searchPlaceholder: string;
   sectionLabel: string;
   shareBodyToGmail?: boolean;
   shareBodyToWhatsapp?: boolean;
+  viewMode: TemplateDisplayMode;
 }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const editorRef = useRef<HTMLElement | null>(null);
-  const variablesRef = useRef<HTMLElement | null>(null);
-  const previewRef = useRef<HTMLElement | null>(null);
-  const scrollSpyPausedUntilRef = useRef(0);
-  const [activeTemplateSection, setActiveTemplateSection] =
-    useState<"editor" | "variables" | "preview">("variables");
-  const [mobileTabsTop, setMobileTabsTop] = useState(74);
+  const { viewMode } = props;
+  const [workspaceMode, setWorkspaceMode] = useState<TemplateWorkspaceMode>("use");
+  const catalogItems: TemplateCatalogItem[] = props.manager.filteredTemplates.map((item) => {
+    const variableCount = extractVariableNames([item.subject, item.body]).length;
+    return {
+      id: item.id,
+      title: item.name,
+      description: templateExcerpt(item.body),
+      detail: `${item.subject ? `${templateExcerpt(item.subject)} · ` : ""}${variableCount} variables`,
+      excerpt: templateExcerpt(item.body),
+      favorite: item.favorite,
+      category: item.subject || (props.hasSubject ? "" : templateExcerpt(item.body)),
+      variableCount,
+      updatedAt: item.updatedAt,
+      icon: <span className={`template-list-icon is-${item.iconTone}`}>{getTemplateIcon(item.iconName)}</span>,
+    };
+  });
+
+  function selectCatalogItem(id: string) {
+    props.manager.selectTemplate(id);
+    props.onViewModeChange("browse");
+    setWorkspaceMode("use");
+  }
+
+  function createTemplate() {
+    props.manager.createNewTemplate();
+    props.onViewModeChange("browse");
+    setWorkspaceMode("edit");
+  }
   const [isWhatsappNumberOpen, setIsWhatsappNumberOpen] = useState(false);
   const [whatsappPhoneNumber, setWhatsappPhoneNumber] = useState("+91 ");
   const hasAnyVariables = props.manager.variables.length > 0;
-
-  useEffect(() => {
-    function measureTabsTop() {
-      const topbar = document.querySelector(".topbar");
-      const bottom = topbar?.getBoundingClientRect().bottom ?? 66;
-      setMobileTabsTop(Math.max(56, Math.ceil(bottom + 6)));
-    }
-
-    measureTabsTop();
-    window.addEventListener("resize", measureTabsTop);
-    const observer =
-      "ResizeObserver" in window
-        ? new ResizeObserver(measureTabsTop)
-        : null;
-    const topbar = document.querySelector(".topbar");
-    if (topbar && observer) {
-      observer.observe(topbar);
-    }
-
-    return () => {
-      window.removeEventListener("resize", measureTabsTop);
-      observer?.disconnect();
-    };
-  }, []);
-
-  useEffect(() => {
-    function handleScroll() {
-      if (Date.now() < scrollSpyPausedUntilRef.current) {
-        return;
-      }
-      const spyAnchor = mobileTabsTop + 44;
-      const sections = [
-        { id: "variables" as const, element: variablesRef.current },
-        { id: "preview" as const, element: previewRef.current },
-        { id: "editor" as const, element: editorRef.current },
-      ].filter((item): item is { id: "editor" | "variables" | "preview"; element: HTMLElement } =>
-        Boolean(item.element),
-      );
-      const current = sections
-        .map((item) => ({
-          id: item.id,
-          distance: Math.abs(item.element.getBoundingClientRect().top - spyAnchor),
-        }))
-        .sort((left, right) => left.distance - right.distance)[0];
-      if (current) {
-        setActiveTemplateSection(current.id);
-      }
-    }
-
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    handleScroll();
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, [hasAnyVariables, mobileTabsTop, props.manager.selectedId]);
 
   async function handleDelete() {
     if (!props.manager.selectedId) {
@@ -864,15 +847,6 @@ export function BasicTemplateView(props: {
       .catch((error: unknown) =>
         props.onToast(error instanceof Error ? error.message : "Favorite failed", "warning"),
       );
-  }
-
-  function scrollToSection(
-    section: "editor" | "variables" | "preview",
-    ref: RefObject<HTMLElement | null>,
-  ) {
-    setActiveTemplateSection(section);
-    scrollSpyPausedUntilRef.current = Date.now() + 900;
-    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function handleOpenWhatsappNumberChat() {
@@ -918,12 +892,12 @@ export function BasicTemplateView(props: {
   }
 
   return (
-    <section className="view-panel basic-template-view">
-      <section className="template-layout">
+    <section className="view-panel basic-template-view template-collection-view">
+      <section className={`template-layout is-${viewMode}`}>
         <section className="panel-card template-list-panel">
           <div className="section-heading">
             <h3>{props.listHeading}</h3>
-            <button className="ghost-button" type="button" onClick={props.manager.createNewTemplate}>
+            <button className="ghost-button" type="button" onClick={createTemplate}>
               <Plus aria-hidden="true" />
               <span>New</span>
             </button>
@@ -959,44 +933,23 @@ export function BasicTemplateView(props: {
             onChange={(event) => props.manager.setSearchQuery(event.target.value)}
           />
 
-          <div className="template-list">
-            {props.manager.isLoading ? (
-              <div className="empty-state">Loading templates...</div>
-            ) : props.manager.error ? (
-              <div className="empty-state is-error">{props.manager.error}</div>
-            ) : props.manager.filteredTemplates.length ? (
-              props.manager.filteredTemplates.map((item) => (
-                <article
-                  key={item.id}
-                  className={`template-list-item${item.id === props.manager.selectedId ? " is-active" : ""}`}
-                >
-                  <button
-                    className="template-list-main"
-                    type="button"
-                    onClick={() => props.manager.selectTemplate(item.id)}
-                  >
-                    <span className={`template-list-icon is-${item.iconTone}`}>
-                      {getTemplateIcon(item.iconName)}
-                    </span>
-                    <span className="template-list-copy">
-                      <p className="template-list-name">{item.name}</p>
-                    </span>
-                  </button>
-                  <button
-                    className={`icon-action template-favorite-action${item.favorite ? " is-active" : ""}`}
-                    type="button"
-                    title={item.favorite ? "Remove favorite" : "Add favorite"}
-                    aria-label={item.favorite ? "Remove favorite" : "Add favorite"}
-                    onClick={() => handleToggleFavorite(item)}
-                  >
-                    <Star aria-hidden="true" />
-                  </button>
-                </article>
-              ))
-            ) : (
-              <div className="empty-state">{props.emptySearchMessage}</div>
-            )}
-          </div>
+          {props.manager.isLoading ? (
+            <div className="empty-state">Loading templates...</div>
+          ) : props.manager.error ? (
+            <div className="empty-state is-error">{props.manager.error}</div>
+          ) : (
+            <TemplateCatalog
+              items={catalogItems}
+              mode={viewMode}
+              selectedId={props.manager.selectedId}
+              emptyText={props.emptySearchMessage}
+              onSelect={selectCatalogItem}
+              onFavorite={(id) => {
+                const item = props.manager.templates.find((template) => template.id === id);
+                if (item) handleToggleFavorite(item);
+              }}
+            />
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -1006,40 +959,21 @@ export function BasicTemplateView(props: {
           />
         </section>
 
-        <section className="panel-card template-work-panel">
-          <div
-            className="mobile-section-tabs"
-            aria-label="Template sections"
-            style={{ top: mobileTabsTop }}
-          >
-            <button
-              className={activeTemplateSection === "variables" ? "is-active" : ""}
-              type="button"
-              onClick={() => scrollToSection("variables", variablesRef)}
-            >
-              Variables
-            </button>
-            <button
-              className={activeTemplateSection === "preview" ? "is-active" : ""}
-              type="button"
-              onClick={() => scrollToSection("preview", previewRef)}
-            >
-              Preview
-            </button>
-            <button
-              className={activeTemplateSection === "editor" ? "is-active" : ""}
-              type="button"
-              onClick={() => scrollToSection("editor", editorRef)}
-            >
-              Editor
-            </button>
+        {viewMode === "browse" ? <section className={`panel-card template-work-panel is-${workspaceMode}`}>
+          <div className="template-workspace-header">
+            <h3>{props.manager.draft.name || props.blankName}</h3>
+            <TemplateWorkspaceTabs mode={workspaceMode} onChange={setWorkspaceMode} />
+            {workspaceMode === "use" ? (
+              <CopyButton
+                className="copy-button"
+                defaultLabel={`Copy ${props.bodyLabel.toLowerCase()}`}
+                text={props.manager.renderedBody}
+                icon={<Copy aria-hidden="true" />}
+              />
+            ) : null}
           </div>
 
-          <section
-            ref={editorRef}
-            className="panel-card template-editor-panel"
-            style={{ scrollMarginTop: mobileTabsTop + 56 }}
-          >
+          <section className="panel-card template-editor-panel">
             <div className="section-heading sticky-heading">
               <h3>Editor</h3>
               <div className="button-row">
@@ -1194,11 +1128,7 @@ export function BasicTemplateView(props: {
             </label>
           </section>
 
-          <section
-            ref={variablesRef}
-            className="panel-card template-variable-panel"
-            style={{ scrollMarginTop: mobileTabsTop + 56 }}
-          >
+          <section className={`panel-card template-variable-panel${hasAnyVariables ? "" : " is-empty"}`}>
             <div className="section-heading">
               <h3>Variables</h3>
             </div>
@@ -1255,11 +1185,7 @@ export function BasicTemplateView(props: {
             )}
           </section>
 
-          <section
-            ref={previewRef}
-            className="panel-card template-preview-panel"
-            style={{ scrollMarginTop: mobileTabsTop + 56 }}
-          >
+          <section className="panel-card template-preview-panel">
             <div className="section-heading sticky-heading">
               <h3>Preview</h3>
             </div>
@@ -1345,7 +1271,7 @@ export function BasicTemplateView(props: {
               </div>
             </div>
           </section>
-        </section>
+        </section> : null}
       </section>
     </section>
   );
@@ -1356,75 +1282,43 @@ export function PromptTemplateView(props: {
   importFileName: string;
   manager: PromptManagerShape;
   onToast: (message: string, tone?: ToastTone) => void;
+  onViewModeChange: (mode: TemplateDisplayMode) => void;
   sectionLabel: string;
+  viewMode: TemplateDisplayMode;
 }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const editorRef = useRef<HTMLElement | null>(null);
-  const variablesRef = useRef<HTMLElement | null>(null);
-  const previewRef = useRef<HTMLElement | null>(null);
-  const scrollSpyPausedUntilRef = useRef(0);
-  const [activeTemplateSection, setActiveTemplateSection] =
-    useState<"editor" | "variables" | "preview">("variables");
-  const [mobileTabsTop, setMobileTabsTop] = useState(74);
-  const promptVariables = extractVariableNames([props.manager.draft.prompt]);
-  const sampleInputVariables = extractVariableNames([props.manager.draft.sampleInputTemplate]);
-  const sampleOutputVariables = extractVariableNames([props.manager.draft.sampleOutput]);
-  const hasAnyVariables = props.manager.variables.length > 0;
-  const hasAnyPreview =
-    promptVariables.length > 0 || sampleInputVariables.length > 0 || sampleOutputVariables.length > 0;
-
-  useEffect(() => {
-    function measureTabsTop() {
-      const topbar = document.querySelector(".topbar");
-      const bottom = topbar?.getBoundingClientRect().bottom ?? 66;
-      setMobileTabsTop(Math.max(56, Math.ceil(bottom + 6)));
-    }
-
-    measureTabsTop();
-    window.addEventListener("resize", measureTabsTop);
-    const observer =
-      "ResizeObserver" in window
-        ? new ResizeObserver(measureTabsTop)
-        : null;
-    const topbar = document.querySelector(".topbar");
-    if (topbar && observer) {
-      observer.observe(topbar);
-    }
-
-    return () => {
-      window.removeEventListener("resize", measureTabsTop);
-      observer?.disconnect();
+  const { viewMode } = props;
+  const [workspaceMode, setWorkspaceMode] = useState<TemplateWorkspaceMode>("use");
+  const catalogItems: TemplateCatalogItem[] = props.manager.filteredTemplates.map((item) => {
+    const variableCount = extractVariableNames([item.prompt, item.sampleInputTemplate, item.sampleOutput]).length;
+    return {
+      id: item.id,
+      title: item.title,
+      description: templateExcerpt(item.prompt),
+      detail: `${item.categories || "Uncategorized"} · ${variableCount} variables`,
+      excerpt: templateExcerpt(item.sampleOutput || item.sampleInputTemplate),
+      favorite: item.favorite,
+      category: item.categories,
+      variableCount,
+      updatedAt: item.updatedAt,
     };
-  }, []);
+  });
 
-  useEffect(() => {
-    function handleScroll() {
-      if (Date.now() < scrollSpyPausedUntilRef.current) {
-        return;
-      }
-      const spyAnchor = mobileTabsTop + 44;
-      const sections = [
-        { id: "variables" as const, element: variablesRef.current },
-        { id: "preview" as const, element: previewRef.current },
-        { id: "editor" as const, element: editorRef.current },
-      ].filter((item): item is { id: "editor" | "variables" | "preview"; element: HTMLElement } =>
-        Boolean(item.element),
-      );
-      const current = sections
-        .map((item) => ({
-          id: item.id,
-          distance: Math.abs(item.element.getBoundingClientRect().top - spyAnchor),
-        }))
-        .sort((left, right) => left.distance - right.distance)[0];
-      if (current) {
-        setActiveTemplateSection(current.id);
-      }
-    }
+  function selectCatalogItem(id: string) {
+    props.manager.selectTemplate(id);
+    props.onViewModeChange("browse");
+    setWorkspaceMode("use");
+  }
 
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    handleScroll();
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, [hasAnyPreview, hasAnyVariables, mobileTabsTop, props.manager.selectedId]);
+  function createTemplate() {
+    props.manager.createNewTemplate();
+    props.onViewModeChange("browse");
+    setWorkspaceMode("edit");
+  }
+  const hasAnyVariables = props.manager.variables.length > 0;
+  const hasAnyPreview = Boolean(
+    props.manager.draft.prompt || props.manager.draft.sampleInputTemplate || props.manager.draft.sampleOutput,
+  );
 
   async function handleDelete() {
     if (!props.manager.selectedId) {
@@ -1468,15 +1362,6 @@ export function PromptTemplateView(props: {
       );
   }
 
-  function scrollToSection(
-    section: "editor" | "variables" | "preview",
-    ref: RefObject<HTMLElement | null>,
-  ) {
-    setActiveTemplateSection(section);
-    scrollSpyPausedUntilRef.current = Date.now() + 900;
-    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
   function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) {
@@ -1502,12 +1387,12 @@ export function PromptTemplateView(props: {
   }
 
   return (
-    <section className="view-panel prompt-template-view">
-      <section className="template-layout">
+    <section className="view-panel prompt-template-view template-collection-view">
+      <section className={`template-layout is-${viewMode}`}>
         <section className="panel-card template-list-panel">
           <div className="section-heading">
             <h3>Prompts</h3>
-            <button className="ghost-button" type="button" onClick={props.manager.createNewTemplate}>
+            <button className="ghost-button" type="button" onClick={createTemplate}>
               <Plus aria-hidden="true" />
               <span>New</span>
             </button>
@@ -1543,43 +1428,23 @@ export function PromptTemplateView(props: {
             onChange={(event) => props.manager.setSearchQuery(event.target.value)}
           />
 
-          <div className="template-list">
-            {props.manager.isLoading ? (
-              <div className="empty-state">Loading prompts...</div>
-            ) : props.manager.error ? (
-              <div className="empty-state is-error">{props.manager.error}</div>
-            ) : props.manager.filteredTemplates.length ? (
-              props.manager.filteredTemplates.map((item) => (
-                <article
-                  key={item.id}
-                  className={`template-list-item${item.id === props.manager.selectedId ? " is-active" : ""}`}
-                >
-                  <button
-                    className="template-list-main"
-                    type="button"
-                    onClick={() => props.manager.selectTemplate(item.id)}
-                  >
-                    <p className="template-list-name">{item.title}</p>
-                    <p className="template-list-meta">
-                      {item.categories || "No categories"} •{" "}
-                      {extractVariableNames([item.prompt, item.sampleInputTemplate]).length} variables
-                    </p>
-                  </button>
-                  <button
-                    className={`icon-action template-favorite-action${item.favorite ? " is-active" : ""}`}
-                    type="button"
-                    title={item.favorite ? "Remove favorite" : "Add favorite"}
-                    aria-label={item.favorite ? "Remove favorite" : "Add favorite"}
-                    onClick={() => handleToggleFavorite(item)}
-                  >
-                    <Star aria-hidden="true" />
-                  </button>
-                </article>
-              ))
-            ) : (
-              <div className="empty-state">No prompts match your search.</div>
-            )}
-          </div>
+          {props.manager.isLoading ? (
+            <div className="empty-state">Loading prompts...</div>
+          ) : props.manager.error ? (
+            <div className="empty-state is-error">{props.manager.error}</div>
+          ) : (
+            <TemplateCatalog
+              items={catalogItems}
+              mode={viewMode}
+              selectedId={props.manager.selectedId}
+              emptyText="No prompts match your search."
+              onSelect={selectCatalogItem}
+              onFavorite={(id) => {
+                const item = props.manager.templates.find((template) => template.id === id);
+                if (item) handleToggleFavorite(item);
+              }}
+            />
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -1589,40 +1454,21 @@ export function PromptTemplateView(props: {
           />
         </section>
 
-        <section className="panel-card template-work-panel">
-          <div
-            className="mobile-section-tabs"
-            aria-label="Prompt template sections"
-            style={{ top: mobileTabsTop }}
-          >
-            <button
-              className={activeTemplateSection === "variables" ? "is-active" : ""}
-              type="button"
-              onClick={() => scrollToSection("variables", variablesRef)}
-            >
-              Variables
-            </button>
-            <button
-              className={activeTemplateSection === "preview" ? "is-active" : ""}
-              type="button"
-              onClick={() => scrollToSection("preview", previewRef)}
-            >
-              Preview
-            </button>
-            <button
-              className={activeTemplateSection === "editor" ? "is-active" : ""}
-              type="button"
-              onClick={() => scrollToSection("editor", editorRef)}
-            >
-              Editor
-            </button>
+        {viewMode === "browse" ? <section className={`panel-card template-work-panel is-${workspaceMode}`}>
+          <div className="template-workspace-header">
+            <h3>{props.manager.draft.title || props.blankTitle}</h3>
+            <TemplateWorkspaceTabs mode={workspaceMode} onChange={setWorkspaceMode} />
+            {workspaceMode === "use" ? (
+              <CopyButton
+                className="copy-button"
+                defaultLabel="Copy rendered prompt"
+                text={props.manager.renderedPrompt}
+                icon={<Copy aria-hidden="true" />}
+              />
+            ) : null}
           </div>
 
-          <section
-            ref={editorRef}
-            className="panel-card template-editor-panel"
-            style={{ scrollMarginTop: mobileTabsTop + 56 }}
-          >
+          <section className="panel-card template-editor-panel">
             <div className="section-heading sticky-heading">
               <h3>Editor</h3>
               <div className="button-row">
@@ -1799,11 +1645,7 @@ export function PromptTemplateView(props: {
             </label>
           </section>
 
-          <section
-            ref={variablesRef}
-            className="panel-card template-variable-panel"
-            style={{ scrollMarginTop: mobileTabsTop + 56 }}
-          >
+          <section className={`panel-card template-variable-panel${hasAnyVariables ? "" : " is-empty"}`}>
             <div className="section-heading">
               <h3>Variables</h3>
             </div>
@@ -1860,17 +1702,13 @@ export function PromptTemplateView(props: {
             )}
           </section>
 
-          <section
-            ref={previewRef}
-            className="panel-card template-preview-panel"
-            style={{ scrollMarginTop: mobileTabsTop + 56 }}
-          >
+          <section className="panel-card template-preview-panel">
             <div className="section-heading sticky-heading">
               <h3>Preview</h3>
             </div>
             {hasAnyPreview ? (
               <div className="preview-card">
-                {promptVariables.length ? (
+                {props.manager.draft.prompt ? (
                   <div className="preview-block">
                     <div className="preview-block-header">
                       <p className="preview-label">Rendered Prompt</p>
@@ -1885,7 +1723,7 @@ export function PromptTemplateView(props: {
                   </div>
                 ) : null}
 
-                {sampleInputVariables.length ? (
+                {props.manager.draft.sampleInputTemplate ? (
                   <div className="preview-block">
                     <div className="preview-block-header">
                       <p className="preview-label">Rendered Sample Input</p>
@@ -1900,7 +1738,7 @@ export function PromptTemplateView(props: {
                   </div>
                 ) : null}
 
-                {sampleOutputVariables.length ? (
+                {props.manager.draft.sampleOutput ? (
                   <div className="preview-block">
                     <div className="preview-block-header">
                       <p className="preview-label">Rendered Sample Output</p>
@@ -1919,7 +1757,7 @@ export function PromptTemplateView(props: {
               <div className="empty-state">No preview yet.</div>
             )}
           </section>
-        </section>
+        </section> : null}
       </section>
     </section>
   );

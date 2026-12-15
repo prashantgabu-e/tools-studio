@@ -103,6 +103,18 @@ export function extractVariableNames(parts: string[]) {
   return [...new Set(matches.map((token) => token.replace(/[{}]/g, "").trim()))];
 }
 
+function normalizeTemplateUpdatedAt(value: unknown): string | undefined {
+  const date =
+    value instanceof Date
+      ? value
+      : typeof value === "string"
+        ? new Date(value)
+        : value && typeof value === "object" && "toDate" in value && typeof value.toDate === "function"
+          ? value.toDate()
+          : null;
+  return date instanceof Date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
+}
+
 export function normalizeBasicTemplates(
   items: unknown[],
   blankName: string,
@@ -118,6 +130,7 @@ export function normalizeBasicTemplates(
       name: value.name || blankName,
       subject: hasSubject ? value.subject || "" : "",
       body: value.body || "",
+      updatedAt: normalizeTemplateUpdatedAt(value.updatedAt),
     };
   });
 }
@@ -133,6 +146,7 @@ export function normalizePromptTemplates(items: unknown[], blankTitle: string) {
       prompt: value.prompt || "",
       sampleInputTemplate: value.sampleInputTemplate || "",
       sampleOutput: value.sampleOutput || "",
+      updatedAt: normalizeTemplateUpdatedAt(value.updatedAt),
     };
   });
 }
